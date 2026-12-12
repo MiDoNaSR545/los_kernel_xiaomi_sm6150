@@ -37,6 +37,114 @@
 #define AW_REG_ID		(0x00)
 #define AW8622X_REG_EFRD9	(0x64)
 
+static struct class *aw_qcom_haptics_class;
+static struct awinic *aw_qcom_haptics_dev;
+static int aw_qcom_primitive_id;
+
+int aw_haptic_map_primitive_to_effect(int primitive_id)
+{
+	switch (primitive_id) {
+	case 1: /* CLICK -> 4.8ms crisp tick (wav 3) */
+		return 2;
+	case 2: /* THUD -> 21.6ms thud (wav 4) */
+		return 3;
+	case 3: /* SPIN -> 16.9ms spin (wav 9) */
+		return 8;
+	case 4: /* QUICK_RISE -> 4.8ms crisp pulse (wav 5) */
+		return 4;
+	case 5: /* SLOW_RISE -> 21.8ms heavy rise (wav 7) */
+		return 6;
+	case 6: /* QUICK_FALL -> 4.8ms crisp fall (wav 8) */
+		return 7;
+	case 7: /* LIGHT_TICK -> 4.8ms crisp tick (wav 3) */
+		return 2;
+	case 8: /* LOW_TICK -> 4.8ms crisp low tick (wav 10) */
+		return 9;
+	default:
+		return -1;
+	}
+}
+
+u32 aw_haptic_primitive_duration_us(int primitive_id)
+{
+	switch (primitive_id) {
+	case 1: /* CLICK */
+		return 10000;
+	case 2: /* THUD */
+		return 22000;
+	case 3: /* SPIN */
+		return 17000;
+	case 4: /* QUICK_RISE */
+		return 10000;
+	case 5: /* SLOW_RISE */
+		return 22000;
+	case 6: /* QUICK_FALL */
+		return 10000;
+	case 7: /* LIGHT_TICK */
+		return 8000;
+	case 8: /* LOW_TICK */
+		return 8000;
+	default:
+		return 0;
+	}
+}
+
+static ssize_t primitive_duration_show(struct class *class,
+				       struct class_attribute *attr, char *buf)
+{
+	u32 dur_us = aw_haptic_primitive_duration_us(aw_qcom_primitive_id);
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", dur_us);
+}
+
+static ssize_t primitive_duration_store(struct class *class,
+					struct class_attribute *attr,
+					const char *buf, size_t count)
+{
+	int val = 0;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	aw_qcom_primitive_id = val;
+	return count;
+}
+
+static CLASS_ATTR_RW(primitive_duration);
+
+static void aw_haptic_qcom_class_init(struct awinic *awinic)
+{
+	int ret;
+
+	aw_qcom_haptics_dev = awinic;
+	if (aw_qcom_haptics_class)
+		return;
+
+	aw_qcom_haptics_class = class_create(THIS_MODULE, "qcom-haptics");
+	if (IS_ERR(aw_qcom_haptics_class)) {
+		aw_qcom_haptics_class = NULL;
+		return;
+	}
+
+	ret = class_create_file(aw_qcom_haptics_class,
+				&class_attr_primitive_duration);
+	if (ret) {
+		class_destroy(aw_qcom_haptics_class);
+		aw_qcom_haptics_class = NULL;
+	}
+}
+
+static void aw_haptic_qcom_class_exit(void)
+{
+	aw_qcom_haptics_dev = NULL;
+	if (aw_qcom_haptics_class) {
+		class_remove_file(aw_qcom_haptics_class,
+				  &class_attr_primitive_duration);
+		class_destroy(aw_qcom_haptics_class);
+		aw_qcom_haptics_class = NULL;
+	}
+}
+
 #ifdef ENABLE_PIN_CONTROL
 const char * const pctl_names[] = {
 	"awinic_reset_reset",
@@ -597,6 +705,7 @@ awinic_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	}
 
 	dev_set_drvdata(&i2c->dev, awinic);
+	aw_haptic_qcom_class_init(awinic);
 	aw_dev_err(&i2c->dev, "%s probe completed successfully!\n", __func__);
 	return 0;
 
@@ -650,6 +759,7 @@ static int awinic_i2c_remove(struct i2c_client *i2c)
 	struct awinic *awinic = i2c_get_clientdata(i2c);
 
 	aw_dev_info(&i2c->dev, "%s enter \n", __func__);
+	aw_haptic_qcom_class_exit();
 
 	if (awinic->name == AW8624) {
 		aw_dev_err(&i2c->dev, "%s remove aw8624\n", __func__);

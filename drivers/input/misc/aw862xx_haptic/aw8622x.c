@@ -797,24 +797,27 @@ static void aw8622x_interrupt_clear(struct aw8622x *aw8622x)
 //Daniel 20210716 modify start
 static int aw8622x_haptic_set_gain(struct aw8622x *aw8622x, unsigned char gain)
 {
-	unsigned char comp_gain = 0;
-	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE)
-	{
+	u32 comp_gain = gain;
+	u32 max_gain = 128 * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN;
+
+	if (max_gain > 0xFF)
+		max_gain = 0xFF;
+
+	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE) {
 		aw8622x_haptic_get_vbat(aw8622x);
 		pr_debug("%s: ref %d vbat %d ", __func__, AW8622X_VBAT_REFER,
 				aw8622x->vbat);
-		comp_gain =
-			    aw8622x->gain * AW8622X_VBAT_REFER / aw8622x->vbat;
-			if (comp_gain >
-			    (128 * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN)) {
-				comp_gain =
-				    128 * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN;
-				aw_dev_dbg(aw8622x->dev, "%s gain limit=%d\n",
-					   __func__, comp_gain);
-			}
+		if (aw8622x->vbat > 0)
+			comp_gain = (u32)gain * AW8622X_VBAT_REFER / aw8622x->vbat;
+		if (comp_gain > max_gain) {
+			comp_gain = max_gain;
+			aw_dev_dbg(aw8622x->dev, "%s gain limit=%u\n",
+				   __func__, comp_gain);
+		}
 		pr_info("%s: enable vbat comp, level = %x comp level = %x", __func__,
 			   gain, comp_gain);
-		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, comp_gain);
+		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2,
+				  (unsigned char)comp_gain);
 	} else {
 		pr_debug("%s: disable compsensation, vbat=%d, vbat_min=%d, vbat_ref=%d",
 		__func__, aw8622x->vbat, AW8622X_VBAT_MIN, AW8622X_VBAT_REFER);
@@ -1211,12 +1214,10 @@ static int16_t aw8622x_haptic_effect_strength(struct aw8622x *aw8622x)
 #else
 	if (aw8622x->play.vmax_mv >= 0x7FFF)
 		aw8622x->level = 0x80;	/*128 */
-	else if (aw8622x->play.vmax_mv <= 0x3FFF)
-		aw8622x->level = 0x1E;	/*30 */
 	else
-		aw8622x->level = (aw8622x->play.vmax_mv - 16383) / 128;
-	if (aw8622x->level < 0x1E)
-		aw8622x->level = 0x1E;	/*30 */
+		aw8622x->level = ((u32)aw8622x->play.vmax_mv * 0x80) / 0x7FFF;
+	if (aw8622x->level < 0x10)
+		aw8622x->level = 0x10;	/*16 */
 #endif
 
 	pr_info("%s: aw8622x->level =0x%x\n", __func__, aw8622x->level);
@@ -3481,23 +3482,21 @@ static int aw8622x_haptic_play_effect_seq(struct aw8622x *aw8622x,
 {
 	pr_info("%s: enter  \n", __func__);
 
-	if (aw8622x->effect_id > aw8622x->dts_info.effect_id_boundary)
+	if (aw8622x->effect_id < 0 ||
+	    aw8622x->effect_id > aw8622x->dts_info.effect_id_boundary)
 		return 0;
 	pr_debug("%s:aw8622x->effect_id =%d\n", __func__, aw8622x->effect_id);
 	pr_debug("%s:aw8622x->activate_mode =%d\n", __func__,
 		 aw8622x->activate_mode);
 	if (flag) {
 		if (aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_MODE) {
-			//Daniel 20210719 modify start
-			//this mapping only used for K9B
-			if(aw8622x->effect_id == 5 || aw8622x->effect_id == 6){
-				aw8622x->effect_id = 6;
-			}else if(aw8622x->effect_id == 1){
+			/* wav 2 (effect_id 1) is an empty 2-byte slot in aw8622x_haptic.bin;
+			 * map DOUBLE_CLICK (1) -> wav 4 (3) and HEAVY_CLICK (5) -> wav 7 (6),
+			 * preserving all distinct crisp 4.8ms/17ms/22ms RAM waveforms. */
+			if (aw8622x->effect_id == 1)
 				aw8622x->effect_id = 3;
-			}else if((aw8622x->effect_id >= 2)&&(aw8622x->effect_id <= 9)){
-				aw8622x->effect_id = 8;
-			}
-			//Daniel 20210719 modify end
+			else if (aw8622x->effect_id == 5)
+				aw8622x->effect_id = 6;
 			aw8622x_haptic_set_wav_seq(aw8622x, 0x00,
 						  (char)aw8622x->effect_id + 1);
 			aw8622x_haptic_set_pwm(aw8622x,  AW8622X_PWM_12K);//Daniel 20210601 modify
@@ -3545,9 +3544,8 @@ static void aw8622x_long_vibrate_work_routine(struct work_struct *work)
 	if (aw8622x->state) {
 		if (aw8622x->activate_mode ==
 			AW8622X_HAPTIC_ACTIVATE_RAM_MODE) {
-			    aw8622x_haptic_ram_vbat_compensate(aw8622x, false);//Daniel 20210716 midify start
-			    //aw8622x_haptic_play_repeat_seq(aw8622x, true);
-				aw8622x_haptic_play_effect_seq(aw8622x, true);
+			    aw8622x_haptic_ram_vbat_compensate(aw8622x, true);
+			    aw8622x_haptic_play_effect_seq(aw8622x, true);
 		} else if (aw8622x->activate_mode ==
 			   AW8622X_HAPTIC_ACTIVATE_RAM_LOOP_MODE) {
 			        aw8622x_haptic_ram_vbat_compensate(aw8622x, true);
@@ -4114,6 +4112,8 @@ int aw8622x_haptics_upload_effect (struct input_dev *dev,
 		aw8622x->effect_id = aw8622x->dts_info.effect_id_boundary;
 
 	} else if (aw8622x->effect_type == FF_PERIODIC) {
+		u32 prim_dur_us = 0;
+
 		if (aw8622x->effects_count == 0) {
 			mutex_unlock(&aw8622x->lock);
 			return -EINVAL;
@@ -4126,7 +4126,26 @@ int aw8622x_haptics_upload_effect (struct input_dev *dev,
 			return -EFAULT;
 		}
 
-		aw8622x->effect_id = data[0];
+		if ((u16)data[0] & AW_HAPTIC_PRIMITIVE_MASK) {
+			int prim_id = (u16)data[0] & ~AW_HAPTIC_PRIMITIVE_MASK;
+
+			if (prim_id == 0) {
+				aw8622x->effect_id = -1;
+				data[1] = 0;
+				data[2] = 0;
+				if (copy_to_user(effect->u.periodic.custom_data, data,
+						 sizeof(s16) * CUSTOM_DATA_LEN)) {
+					mutex_unlock(&aw8622x->lock);
+					return -EFAULT;
+				}
+				mutex_unlock(&aw8622x->lock);
+				return 0;
+			}
+			aw8622x->effect_id = aw_haptic_map_primitive_to_effect(prim_id);
+			prim_dur_us = aw_haptic_primitive_duration_us(prim_id);
+		} else {
+			aw8622x->effect_id = data[0];
+		}
 		pr_debug("%s: aw8622x->effect_id =%d \n", __func__,
 			 aw8622x->effect_id);
 		play->vmax_mv = effect->u.periodic.magnitude;	/*vmax level */
@@ -4141,18 +4160,19 @@ int aw8622x_haptics_upload_effect (struct input_dev *dev,
 		}
 
 		if (aw8622x->effect_id < aw8622x->dts_info.effect_id_boundary) {
+			u32 dur_us = prim_dur_us ? prim_dur_us :
+				aw8622x->predefined[aw8622x->effect_id].play_rate_us;
+
 			aw8622x->activate_mode = AW8622X_HAPTIC_ACTIVATE_RAM_MODE;
 			pr_info
 			    ("%s: aw8622x->effect_id=%d , aw8622x->activate_mode = %d\n",
 			     __func__, aw8622x->effect_id,
 			     aw8622x->activate_mode);
-			data[1] = aw8622x->predefined[aw8622x->effect_id].play_rate_us / 1000000;	/*second data */
-			data[2] = aw8622x->predefined[aw8622x->effect_id].play_rate_us / 1000;	/*millisecond data */
+			data[1] = dur_us / 1000000;	/*second data */
+			data[2] = dur_us / 1000;	/*millisecond data */
 			pr_debug
-			    ("%s: aw8622x->predefined[aw8622x->effect_id].play_rate_us/1000 = %d\n",
-			     __func__,
-			     aw8622x->predefined[aw8622x->effect_id].
-			     play_rate_us / 1000);
+			    ("%s: dur_us/1000 = %d\n",
+			     __func__, dur_us / 1000);
 		}
 		if (aw8622x->effect_id >= aw8622x->dts_info.effect_id_boundary) {
 			aw8622x->activate_mode = AW8622X_HAPTIC_ACTIVATE_RTP_MODE;
@@ -4200,18 +4220,12 @@ int aw8622x_haptics_playback(struct input_dev *dev, int effect_id,
 	if (val > 0)
 		aw8622x->state = 1;
 	if (val <= 0) {
-		//aw8622x->state = 0;
-		if (aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_MODE) {
-			if (aw8622x->wk_lock_flag == 1) {
-				pm_relax(aw8622x->dev);
-				aw8622x->wk_lock_flag = 0;
-			}
-			return 0;
+		aw8622x->state = 0;
+		if (aw8622x->wk_lock_flag == 1) {
+			pm_relax(aw8622x->dev);
+			aw8622x->wk_lock_flag = 0;
 		}
-		if (aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RTP_MODE || 
-			aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_LOOP_MODE)
-			aw8622x->state = 0;
-	}		
+	}
 	hrtimer_cancel(&aw8622x->timer);
 
 	if (aw8622x->effect_type == FF_CONSTANT &&
@@ -4263,13 +4277,11 @@ void aw8622x_haptics_set_gain_work_routine(struct work_struct *work)
 
 	if (aw8622x->new_gain >= 0x7FFF)
 		aw8622x->level = 0x80;	/*128 */
-	else if (aw8622x->new_gain <= 0x3FFF)
-		aw8622x->level = 0x1E;	/*30 */
 	else
-		aw8622x->level = (aw8622x->new_gain - 16383) / 128;
+		aw8622x->level = ((u32)aw8622x->new_gain * 0x80) / 0x7FFF;
 
-	if (aw8622x->level < 0x1E)
-		aw8622x->level = 0x1E;	/*30 */
+	if (aw8622x->level < 0x10)
+		aw8622x->level = 0x10;	/*16 */
 	pr_info("%s: set_gain queue work, new_gain = %x level = %x \n", __func__,
 		aw8622x->new_gain, aw8622x->level);
 

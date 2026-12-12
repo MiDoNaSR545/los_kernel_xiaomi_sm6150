@@ -34,6 +34,10 @@
 #define HAP_PLAY_RATE_US_DEFAULT    5715
 #define HAP_PLAY_RATE_US_MAX        20475
 #define FF_EFFECT_COUNT_MAX     32
+#define AW_HAPTIC_PRIMITIVE_MASK    0x8000
+
+int aw_haptic_map_primitive_to_effect(int primitive_id);
+u32 aw_haptic_primitive_duration_us(int primitive_id);
 
 
 /*********************************************************

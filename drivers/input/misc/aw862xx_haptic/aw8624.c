@@ -1302,12 +1302,10 @@ static int16_t aw8624_haptic_effect_strength(struct aw8624 *aw8624)
 #else
 	if (aw8624->play.vmax_mv >= 0x7FFF)
 		aw8624->level = 0x80;	/*128 */
-	else if (aw8624->play.vmax_mv <= 0x3FFF)
-		aw8624->level = 0x1E;	/*30 */
 	else
-		aw8624->level = (aw8624->play.vmax_mv - 16383) / 128;
-	if (aw8624->level < 0x1E)
-		aw8624->level = 0x1E;	/*30 */
+		aw8624->level = ((u32)aw8624->play.vmax_mv * 0x80) / 0x7FFF;
+	if (aw8624->level < 0x10)
+		aw8624->level = 0x10;	/*16 */
 #endif
 
 	pr_info("%s: aw8624->level =0x%x\n", __func__, aw8624->level);
@@ -1319,7 +1317,8 @@ static int aw8624_haptic_play_effect_seq(struct aw8624 *aw8624,
 {
 	pr_debug("%s: enter  \n", __func__);
 
-	if (aw8624->effect_id > aw8624->info.effect_id_boundary)
+	if (aw8624->effect_id < 0 ||
+	    aw8624->effect_id > aw8624->info.effect_id_boundary)
 		return 0;
 	pr_debug("%s:aw8624->effect_id =%d\n", __func__, aw8624->effect_id);
 	pr_debug("%s:aw8624->activate_mode =%d\n", __func__,
@@ -2893,6 +2892,8 @@ int aw8624_haptics_upload_effect(struct input_dev *dev,
 		aw8624->effect_id = aw8624->info.effect_id_boundary;
 
 	} else if (aw8624->effect_type == FF_PERIODIC) {
+		u32 prim_dur_us = 0;
+
 		if (aw8624->effects_count == 0) {
 			mutex_unlock(&aw8624->lock);
 			return -EINVAL;
@@ -2905,7 +2906,26 @@ int aw8624_haptics_upload_effect(struct input_dev *dev,
 			return -EFAULT;
 		}
 
-		aw8624->effect_id = data[0];
+		if ((u16)data[0] & AW_HAPTIC_PRIMITIVE_MASK) {
+			int prim_id = (u16)data[0] & ~AW_HAPTIC_PRIMITIVE_MASK;
+
+			if (prim_id == 0) {
+				aw8624->effect_id = -1;
+				data[1] = 0;
+				data[2] = 0;
+				if (copy_to_user(effect->u.periodic.custom_data, data,
+						 sizeof(s16) * CUSTOM_DATA_LEN)) {
+					mutex_unlock(&aw8624->lock);
+					return -EFAULT;
+				}
+				mutex_unlock(&aw8624->lock);
+				return 0;
+			}
+			aw8624->effect_id = aw_haptic_map_primitive_to_effect(prim_id);
+			prim_dur_us = aw_haptic_primitive_duration_us(prim_id);
+		} else {
+			aw8624->effect_id = data[0];
+		}
 		pr_debug("%s: aw8624->effect_id =%d \n", __func__,
 			 aw8624->effect_id);
 		play->vmax_mv = effect->u.periodic.magnitude;	/*vmax level */
@@ -2920,18 +2940,19 @@ int aw8624_haptics_upload_effect(struct input_dev *dev,
 		}
 
 		if (aw8624->effect_id < aw8624->info.effect_id_boundary) {
+			u32 dur_us = prim_dur_us ? prim_dur_us :
+				aw8624->predefined[aw8624->effect_id].play_rate_us;
+
 			aw8624->activate_mode = AW8624_HAPTIC_ACTIVATE_RAM_MODE;
 			pr_info
 			    ("%s: aw8624->effect_id=%d , aw8624->activate_mode = %d\n",
 			     __func__, aw8624->effect_id,
 			     aw8624->activate_mode);
-			data[1] = aw8624->predefined[aw8624->effect_id].play_rate_us / 1000000;	/*second data */
-			data[2] = aw8624->predefined[aw8624->effect_id].play_rate_us / 1000;	/*millisecond data */
+			data[1] = dur_us / 1000000;	/*second data */
+			data[2] = dur_us / 1000;	/*millisecond data */
 			pr_debug
-			    ("%s: aw8624->predefined[aw8624->effect_id].play_rate_us/1000 = %d\n",
-			     __func__,
-			     aw8624->predefined[aw8624->effect_id].
-			     play_rate_us / 1000);
+			    ("%s: dur_us/1000 = %d\n",
+			     __func__, dur_us / 1000);
 		}
 		if (aw8624->effect_id >= aw8624->info.effect_id_boundary) {
 			aw8624->activate_mode = AW8624_HAPTIC_ACTIVATE_RTP_MODE;
@@ -3035,13 +3056,11 @@ void aw8624_haptics_set_gain_work_routine(struct work_struct *work)
 
 	if (aw8624->new_gain >= 0x7FFF)
 		aw8624->level = 0x80;	/*128 */
-	else if (aw8624->new_gain <= 0x3FFF)
-		aw8624->level = 0x1E;	/*30 */
 	else
-		aw8624->level = (aw8624->new_gain - 16383) / 128;
+		aw8624->level = ((u32)aw8624->new_gain * 0x80) / 0x7FFF;
 
-	if (aw8624->level < 0x1E)
-		aw8624->level = 0x1E;	/*30 */
+	if (aw8624->level < 0x10)
+		aw8624->level = 0x10;	/*16 */
 	pr_info("%s: set_gain queue work, new_gain = %x level = %x \n", __func__,
 		aw8624->new_gain, aw8624->level);
 
