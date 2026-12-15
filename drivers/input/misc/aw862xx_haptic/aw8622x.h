@@ -282,6 +282,7 @@ struct aw8622x {
 	unsigned int cont_drv2_time;
 	unsigned int theory_time;
 	unsigned int vbat;
+	unsigned long vbat_jiffies;
 	unsigned int lra;
 	unsigned int ram_update_flag;
 	unsigned int rtp_update_flag;

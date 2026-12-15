@@ -804,7 +804,11 @@ static int aw8622x_haptic_set_gain(struct aw8622x *aw8622x, unsigned char gain)
 		max_gain = 0xFF;
 
 	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE) {
-		aw8622x_haptic_get_vbat(aw8622x);
+		if (!aw8622x->vbat ||
+		    time_after(jiffies, aw8622x->vbat_jiffies + 60 * HZ)) {
+			aw8622x_haptic_get_vbat(aw8622x);
+			aw8622x->vbat_jiffies = jiffies;
+		}
 		pr_debug("%s: ref %d vbat %d ", __func__, AW8622X_VBAT_REFER,
 				aw8622x->vbat);
 		if (aw8622x->vbat > 0)
@@ -4235,9 +4239,17 @@ int aw8622x_haptics_playback(struct input_dev *dev, int effect_id,
 		queue_work(aw8622x->work_queue, &aw8622x->long_vibrate_work);
 	} else if (aw8622x->effect_type == FF_PERIODIC &&
 		   aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_MODE) {
-		pr_info("%s: enter  ram_mode\n", __func__);
-		//schedule_work(&aw8624->long_vibrate_work)
-		queue_work(aw8622x->work_queue, &aw8622x->long_vibrate_work);;
+		/*
+		 * Let short single-shot SRAM waveforms finish naturally to
+		 * zero-crossing standby instead of chopping them mid-cycle on
+		 * val=0; a new val>0 click still stops and replays immediately.
+		 */
+		if (val > 0 ||
+		    aw8622x->effect_id >= aw8622x->dts_info.effect_id_boundary) {
+			pr_info("%s: enter  ram_mode\n", __func__);
+			queue_work(aw8622x->work_queue,
+				   &aw8622x->long_vibrate_work);
+		}
 	} else if (aw8622x->effect_type == FF_PERIODIC &&
 		   aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RTP_MODE) {
 		pr_info("%s: enter  rtp_mode\n", __func__);
