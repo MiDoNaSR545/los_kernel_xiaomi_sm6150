@@ -276,12 +276,10 @@ config CPU_FREQ_GOV_VORPAL
 	select CPU_FREQ_GOV_ATTR_SET
 	select IRQ_WORK
 	help
-	  Vorpal is a schedutil-derived governor with a tri-cluster aware
-	  frequency shape. It drives frequency from a policy-wide EMA of
-	  boosted schedutil throughput, applies per-cluster floors and caps
-	  as percentages of the effective thermal ceiling, and recognizes
-	  two profiles: gaming (high band with a warmup ramp) and daily
-	  (ceiling-relative caps with sustained-load cap lift).
+	  Vorpal v2.4 is a schedutil-derived governor with dual-profile
+	  gaming/daily modes, tri-cluster awareness, multi-core concurrency
+	  headroom, adaptive UI/tap pacing, and proactive thermal headroom
+	  control driven by CONFIG_CPU_FREQ_THERMAL.
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called cpufreq_vorpal.
