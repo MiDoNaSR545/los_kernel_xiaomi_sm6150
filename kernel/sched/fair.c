@@ -9264,7 +9264,10 @@ enum group_type {
 #define LBF_SOME_PINNED	0x08
 /* This balance operation has detached at least one task. Sticky across the
  * more_balance retries, so it reflects the whole operation, not one scan. */
-#define LBF_MOVED		0x40
+#define LBF_MOVED		0x20
+/* sched_balance_rq() redirected this operation from a CPU the tasks could
+ * not run on to another CPU of the same group (LBF_DST_PINNED → new_dst_cpu). */
+#define LBF_DST_REDIRECTED	0x40
 #define LBF_IGNORE_BIG_TASKS 0x100
 #define LBF_IGNORE_PREFERRED_CLUSTER_TASKS 0x200
 
@@ -9555,7 +9558,7 @@ static const unsigned int sched_nr_migrate_break = 32;
 #define SCHED_CAMBYSES_AUTHOR	"Masahito Suzuki"
 #define SCHED_CAMBYSES_PROGNAME	"Cambyses CFS Load Balancer modification"
 
-#define SCHED_CAMBYSES_VERSION	"0.6.0"
+#define SCHED_CAMBYSES_VERSION	"0.7.2"
 
 static int __init sched_cambyses_init(void)
 {
@@ -9584,21 +9587,52 @@ struct lb_concession {
 };
 
 /*
+ * Whether this balance operation concedes to the cheapest candidate.
+ *
+ * Only a balance pulling into an idle CPU does: handing it work is a win even
+ * when the task overshoots, as long as the overshoot still shrinks the
+ * imbalance, so conceding on the first scan that admits nothing is worth it.
+ * A busy destination gains nothing from an overshoot but can flip the
+ * imbalance and bounce the task back, so it keeps the upstream relaxation.
+ *
+ * Not after a redirect: when the tasks cannot run on the idle CPU that asked
+ * for them, sched_balance_rq() retries toward another CPU of its group, but
+ * env->idle still describes the original CPU. The new destination is normally
+ * busy, so an overshoot there is exactly what the idle-only rule prevents.
+ */
+static inline bool lb_concede_cheapest(struct lb_env *env)
+{
+	return sched_feat(LB_CONCEDE_CHEAPEST) &&
+	       env->idle != CPU_NOT_IDLE &&
+	       !(env->flags & LBF_DST_REDIRECTED);
+}
+
+/*
  * Does moving @p, costing @cost, fit the remaining imbalance budget?
  *
- * LB_STRICT_BUDGET compares directly and notes the smallest overshoot seen so
- * far.  Without it, the cost is halved and compared against the budget; see
- * features.h for why that relaxation leaves oversized candidates stranded
- * behind a steady supply of cheap-to-move tasks.
+ * With LB_CONCEDE_CHEAPEST the comparison is direct and the smallest
+ * overshoot is noted. An overshoot is noted only if moving it still
+ * shrinks the imbalance: moving @cost against an imbalance I leaves
+ * |I - cost|, which is smaller than I only while cost < 2 * I. This
+ * also rules out a bounce -- pulling the same task back would need
+ * cost < 2 * (cost - I), i.e. cost > 2 * I.
+ *
+ * Without either feature the cost is halved and compared against the
+ * budget; see features.h for why that relaxation leaves oversized
+ * candidates stranded behind a steady supply of cheap-to-move tasks.
  */
 static bool lb_cost_fits(struct lb_env *env, struct lb_concession *concession,
 			 struct task_struct *p, unsigned long cost)
 {
-	if (!sched_feat(LB_STRICT_BUDGET))
+	if (!lb_concede_cheapest(env))
 		return (cost / 2) <= env->imbalance;
 
 	if (cost <= env->imbalance)
 		return true;
+
+	/* cost < 2 * imbalance, written so it cannot overflow. */
+	if (cost - env->imbalance >= env->imbalance)
+		return false;
 
 	if (!concession->p || cost < concession->cost) {
 		concession->p = p;
@@ -11513,6 +11547,7 @@ more_balance:
 			env.dst_rq	 = cpu_rq(env.new_dst_cpu);
 			env.dst_cpu	 = env.new_dst_cpu;
 			env.flags	&= ~LBF_DST_PINNED;
+			env.flags	|= LBF_DST_REDIRECTED;
 			env.loop	 = 0;
 			env.loop_break	 = sched_nr_migrate_break;
 

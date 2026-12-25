@@ -116,6 +116,14 @@ SCHED_FEAT(LB_ROTATE_BLOCK, true)
  */
 SCHED_FEAT(LB_STRICT_BUDGET, true)
 
+/*
+ * Concede to the cheapest over-budget candidate only when the balance
+ * pulls into an idle CPU that was not redirected.  A busy destination
+ * gains nothing from an overshoot but can flip the imbalance and bounce
+ * the task back, so it keeps the upstream relaxation.
+ */
+SCHED_FEAT(LB_CONCEDE_CHEAPEST, true)
+
 SCHED_FEAT(WA_IDLE, true)
 SCHED_FEAT(WA_WEIGHT, true)
 SCHED_FEAT(WA_BIAS, true)
