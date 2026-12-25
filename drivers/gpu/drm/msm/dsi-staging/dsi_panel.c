@@ -4867,6 +4867,7 @@ error:
 int dsi_panel_disable(struct dsi_panel *panel)
 {
 	int rc = 0;
+	bool from_aod;
 
 	if (!panel) {
 		pr_err("invalid params\n");
@@ -4882,15 +4883,12 @@ int dsi_panel_disable(struct dsi_panel *panel)
 
 	/* Avoid sending panel off commands when ESD recovery is underway */
 	if (!atomic_read(&panel->esd_recovery_pending)) {
-		/*
-		 * Need to set IBB/AB regulator mode to STANDBY,
-		 * if panel is going off from AOD mode.
-		 */
-		if (dsi_panel_is_type_oled(panel) &&
-		      (panel->power_mode == SDE_MODE_DPMS_LP1 ||
-		       panel->power_mode == SDE_MODE_DPMS_LP2))
-			dsi_pwr_panel_regulator_mode_set(&panel->power_info,
-				"ibb", REGULATOR_MODE_STANDBY);
+		from_aod = panel->power_mode == SDE_MODE_DPMS_LP1 ||
+			   panel->power_mode == SDE_MODE_DPMS_LP2;
+
+		/* clear brightness first */
+		if (panel->bl_config.type == DSI_BACKLIGHT_DCS)
+			(void)dsi_panel_update_backlight(panel, 0);
 
 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_OFF);
 		if (rc) {
@@ -4904,6 +4902,11 @@ int dsi_panel_disable(struct dsi_panel *panel)
 					panel->name, rc);
 			rc = 0;
 		}
+
+		/* drop IBB after off command */
+		if (dsi_panel_is_type_oled(panel) && from_aod)
+			dsi_pwr_panel_regulator_mode_set(&panel->power_info,
+				"ibb", REGULATOR_MODE_STANDBY);
 	}
 	panel->panel_initialized = false;
 	panel->power_mode = SDE_MODE_DPMS_OFF;
