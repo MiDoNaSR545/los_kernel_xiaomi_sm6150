@@ -1902,6 +1902,7 @@ static enum power_supply_property bq2597x_charger_props[] = {
 	POWER_SUPPLY_PROP_TI_BUS_CURRENT,
 	POWER_SUPPLY_PROP_TI_BUS_TEMPERATURE,
 	POWER_SUPPLY_PROP_TI_DIE_TEMPERATURE,
+	POWER_SUPPLY_PROP_CP_DIE_TEMP,
 	POWER_SUPPLY_PROP_TI_ALARM_STATUS,
 	POWER_SUPPLY_PROP_TI_FAULT_STATUS,
 	POWER_SUPPLY_PROP_TI_REG_STATUS,
@@ -1997,6 +1998,14 @@ static int bq2597x_charger_get_property(struct power_supply *psy,
 			bq->die_temp = result;
 
 		val->intval = bq->die_temp;
+		break;
+	case POWER_SUPPLY_PROP_CP_DIE_TEMP:
+		ret = bq2597x_get_adc_data(bq, ADC_TDIE, &result);
+		if (!ret)
+			bq->die_temp = result;
+
+		/* smb5 health expects deciDegC */
+		val->intval = bq->die_temp * 10;
 		break;
 	case POWER_SUPPLY_PROP_TI_ALARM_STATUS:
 
