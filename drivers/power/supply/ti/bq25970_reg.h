@@ -802,7 +802,7 @@
 #define SC8551_IBAT_ADC_LSB				3.125
 #define SC8551_TSBUS_ADC_LSB				1.0
 #define SC8551_TSBAT_ADC_LSB				1.0
-#define SC8551_TDIE_ADC_LSB				1.0
+#define SC8551_TDIE_ADC_LSB				0.5
 
 #define SC8551_BAT_OVP_BASE				3500
 

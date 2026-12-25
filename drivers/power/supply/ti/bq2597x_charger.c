@@ -1750,7 +1750,7 @@ static int bq2597x_init_adc(struct bq2597x *bq)
 	bq2597x_set_adc_scan(bq, ADC_IBAT, false);
 	bq2597x_set_adc_scan(bq, ADC_TBUS, false);
 	bq2597x_set_adc_scan(bq, ADC_TBAT, false);
-	bq2597x_set_adc_scan(bq, ADC_TDIE, false);
+	bq2597x_set_adc_scan(bq, ADC_TDIE, true);
 	bq2597x_set_adc_scan(bq, ADC_VAC, true);
 
 	if (bq->chip_vendor == SC8551)
