@@ -4843,6 +4843,12 @@ static int usbpd_request_vdm_cmd(struct usbpd *pd, enum uvdm_state cmd, unsigned
 		break;
 	case USBPD_UVDM_SESSION_SEED:
 	case USBPD_UVDM_AUTHENTICATION:
+		if (pd->current_state != PE_SNK_READY &&
+				pd->current_state != PE_SRC_READY) {
+			usbpd_err(&pd->dev, "cmd:%d rejected, state %s\n",
+				cmd, usbpd_state_strings[pd->current_state]);
+			return -EAGAIN;
+		}
 		usbpd_sha256_bitswap32(data, USBPD_UVDM_SS_LEN);
 		rc = usbpd_send_vdm(pd, vdm_hdr, data, USBPD_UVDM_SS_LEN);
 		if (rc < 0) {
@@ -4875,11 +4881,17 @@ static ssize_t request_vdm_cmd_store(struct device *dev,
 	int count;
 
 	ret = sscanf(buf, "%d,%s\n", &cmd, buffer);
+	if (ret != 2) {
+		usbpd_err(&pd->dev, "%s: invalid input %*s\n", __func__, buf);
+		return -EINVAL;
+	}
 
 	usbpd_dbg(&pd->dev, "%s:cmd:%d, buffer:%s\n", __func__, cmd, buffer);
 
 	StringToHex(buffer, data, &count);
-	usbpd_request_vdm_cmd(pd, cmd, (unsigned int *)data);
+	ret = usbpd_request_vdm_cmd(pd, cmd, (unsigned int *)data);
+	if (ret)
+		return ret;
 
 	return size;
 }
